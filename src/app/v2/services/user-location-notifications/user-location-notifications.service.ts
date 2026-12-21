@@ -8,6 +8,7 @@ import { Observable, Observer, Subject } from 'rxjs';
 import { LocationSubscription, UserLocation } from '../../Interfaces';
 import { EncryptionService } from '../encryption/encryption.service';
 import { PushNotificationsService } from '../push-notifications/push-notifications.service';
+import { PendingUnsubscribeService } from '../push-notifications/pending-unsubscribe.service';
 import { PushNotification } from './../push-notifications/push-notifications.service';
 import { UserLocationTopicGeneratorService } from './user-location-topic-generator.service';
 import { environment } from 'src/environments/environment';
@@ -37,6 +38,7 @@ export class UserLocationNotificationsService {
   constructor(
     private notifications: PushNotificationsService,
     private encryption: EncryptionService,
+    private pendingUnsubscribeSrvc: PendingUnsubscribeService,
     private http: HttpClient,
     private translate: TranslateService,
     private topicGenerator: UserLocationTopicGeneratorService,
@@ -187,7 +189,14 @@ export class UserLocationNotificationsService {
           // produces a key-less DELETE the backend's legacy handler accepts.
           this.deleteSubscription(subscription).subscribe(
             () => unsubscribeTopic(subscription.lat ?? location.latitude!, subscription.lng ?? location.longitude!, subscription.language ?? langCode),
-            () => unsubscribeTopic(subscription.lat ?? location.latitude!, subscription.lng ?? location.longitude!, subscription.language ?? langCode)
+            () => {
+              // Queue for retry: the backend row was not deleted (likely
+              // offline). Persist the subscription data before the FCM topic
+              // unsubscribe clears location.subscription, so a later startup
+              // can retry the DELETE and prevent stale notifications (NEB-842).
+              this.pendingUnsubscribeSrvc.add(subscription);
+              unsubscribeTopic(subscription.lat ?? location.latitude!, subscription.lng ?? location.longitude!, subscription.language ?? langCode);
+            }
           );
         }
       } else {
