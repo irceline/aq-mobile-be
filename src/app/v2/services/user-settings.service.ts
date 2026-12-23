@@ -9,6 +9,7 @@ import * as Sentry from '@sentry/angular';
 import { UserLocation } from '../Interfaces';
 import { UserLocationNotificationsService } from './user-location-notifications/user-location-notifications.service';
 import { PendingUnsubscribeService } from './push-notifications/pending-unsubscribe.service';
+import { BackendSubscriptionSyncService } from './push-notifications/backend-subscription-sync.service';
 
 const userLocationsLSkey = 'belAir.userLocations';
 const userAqiIndexThresholdKey = 'belAir.aqiIndexThreshold';
@@ -49,6 +50,7 @@ export class UserSettingsService {
   constructor(
     private userLocationNotificationSrvc: UserLocationNotificationsService,
     private pendingUnsubscribeSrvc: PendingUnsubscribeService,
+    private subscriptionSyncSrvc: BackendSubscriptionSyncService,
     private translate: TranslateService,
     private loadingController: LoadingController,
     private toastController: ToastController,
@@ -82,8 +84,7 @@ export class UserSettingsService {
     this.$userLocations = new BehaviorSubject(this._userLocations);
 
     this.registerNotificationHandling();
-    this.retryPendingUnsubscribesOnStartup();
-    this.refreshBackendRegistrationsOnStartup();
+    this.syncBackendRegistrationsOnStartup();
 
     this.translate.onLangChange.subscribe(() => {
       if (this.$userLocationNotificationsActive.getValue()) {
@@ -293,6 +294,19 @@ export class UserSettingsService {
       this.saveLocations();
       const ok = (results as boolean[]).filter(r => r === true).length;
       console.log(`Startup notification re-registration: ${ok}/${this._userLocations.length} locations refreshed`);
+    });
+  }
+
+  private syncBackendRegistrationsOnStartup(): void {
+    const uniqueIds = Array.from(new Set(
+      this.$userLocations.getValue()
+        .map(location => location.subscription?.uniqueId)
+        .filter((uniqueId): uniqueId is string => !!uniqueId),
+    ));
+
+    this.subscriptionSyncSrvc.sync(uniqueIds).subscribe(() => {
+      this.retryPendingUnsubscribesOnStartup();
+      this.refreshBackendRegistrationsOnStartup();
     });
   }
 

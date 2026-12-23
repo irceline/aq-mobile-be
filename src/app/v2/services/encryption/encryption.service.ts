@@ -12,6 +12,7 @@ const FIREBASE_REMOTE_CONFIG_KEY = 'feedback_key';
 export class EncryptionService {
 
   private key: CryptoJS.WordArray;
+  private keyReadyPromise: Promise<boolean> | null = null;
 
   constructor(
     private platform: Platform
@@ -46,6 +47,31 @@ export class EncryptionService {
           .catch();
       }
     });
+  }
+
+  public get keyReady(): Promise<boolean> {
+    if (this.key) return Promise.resolve(true);
+
+    if (!this.keyReadyPromise) {
+      const started = Date.now();
+      this.keyReadyPromise = new Promise<boolean>(resolve => {
+        const interval = setInterval(() => {
+          if (this.key) {
+            clearInterval(interval);
+            resolve(true);
+            return;
+          }
+
+          if (Date.now() - started >= 5000) {
+            clearInterval(interval);
+            this.keyReadyPromise = null;
+            resolve(false);
+          }
+        }, 100);
+      });
+    }
+
+    return this.keyReadyPromise;
   }
 
   public encrypt(data: string): string {
