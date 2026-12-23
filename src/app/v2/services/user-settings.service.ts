@@ -8,6 +8,8 @@ import locations from '../../../assets/locations.json';
 import * as Sentry from '@sentry/angular';
 import { UserLocation } from '../Interfaces';
 import { UserLocationNotificationsService } from './user-location-notifications/user-location-notifications.service';
+import { PendingUnsubscribeService } from './push-notifications/pending-unsubscribe.service';
+import { BackendSubscriptionSyncService } from './push-notifications/backend-subscription-sync.service';
 
 const userLocationsLSkey = 'belAir.userLocations';
 const userAqiIndexThresholdKey = 'belAir.aqiIndexThreshold';
@@ -47,6 +49,8 @@ export class UserSettingsService {
 
   constructor(
     private userLocationNotificationSrvc: UserLocationNotificationsService,
+    private pendingUnsubscribeSrvc: PendingUnsubscribeService,
+    private subscriptionSyncSrvc: BackendSubscriptionSyncService,
     private translate: TranslateService,
     private loadingController: LoadingController,
     private toastController: ToastController,
@@ -80,7 +84,7 @@ export class UserSettingsService {
     this.$userLocations = new BehaviorSubject(this._userLocations);
 
     this.registerNotificationHandling();
-    this.refreshBackendRegistrationsOnStartup();
+    this.syncBackendRegistrationsOnStartup();
 
     this.translate.onLangChange.subscribe(() => {
       if (this.$userLocationNotificationsActive.getValue()) {
@@ -291,6 +295,38 @@ export class UserSettingsService {
       const ok = (results as boolean[]).filter(r => r === true).length;
       console.log(`Startup notification re-registration: ${ok}/${this._userLocations.length} locations refreshed`);
     });
+  }
+
+  private syncBackendRegistrationsOnStartup(): void {
+    const uniqueIds = Array.from(new Set(
+      this.$userLocations.getValue()
+        .map(location => location.subscription?.uniqueId)
+        .filter((uniqueId): uniqueId is string => !!uniqueId),
+    ));
+
+    this.subscriptionSyncSrvc.sync(uniqueIds).subscribe(() => {
+      this.retryPendingUnsubscribesOnStartup();
+      this.refreshBackendRegistrationsOnStartup();
+    });
+  }
+
+  /**
+   * Retry backend DELETEs that failed while the device was offline
+   * (NEB-842). Runs independently of the notifications-active toggle —
+   * a stale fcm_channel row must be cleaned up regardless of whether the
+   * user currently wants notifications.
+   */
+  private retryPendingUnsubscribesOnStartup(): void {
+    if (!this.pendingUnsubscribeSrvc.hasPending()) return;
+
+    this.pendingUnsubscribeSrvc.retryPendingDeletes().subscribe(
+      (allSucceeded) => {
+        if (!allSucceeded) {
+          console.log('Some pending unsubscribes still failed; will retry on next startup');
+        }
+      },
+      (err) => console.error('Pending unsubscribe retry error:', err),
+    );
   }
 
   public subscribeNotification(): Observable<boolean> {

@@ -84,6 +84,22 @@ export class PushNotificationsService {
     return this.appVersionReadyPromise;
   }
 
+  public async getFcmTokenWithoutPermissionPrompt(): Promise<string | null> {
+    if (this.fcmToken) return this.fcmToken;
+
+    await this.platform.ready();
+
+    if (!Capacitor.isNativePlatform()) return null;
+
+    try {
+      const token = await FirebaseMessaging.getToken();
+      this.fcmToken = token.token;
+      return this.fcmToken;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * FCM getToken() fails with "Unauthorized" when notification permission has
    * not been granted yet (iOS/Android). The permission prompt was previously
